@@ -33,6 +33,7 @@ case $BRANCH in
 		;;
 
 	edge)
+		declare -g KERNEL_BTF="${KERNEL_BTF:-no}"
 		declare -g KERNEL_MAJOR_MINOR="7.3" # Major and minor versions of this kernel.
 		;;
 esac
