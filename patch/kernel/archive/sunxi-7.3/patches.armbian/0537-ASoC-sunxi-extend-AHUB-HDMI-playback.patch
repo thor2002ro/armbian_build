@@ -1,0 +1,257 @@
+From: thor2002ro <thor2002ro@gmail.com>
+Subject: [PATCH] Local: ASoC: sunxi: support multichannel HDMI and IEC958 on AHUB
+
+---
+diff --git a/sound/soc/sunxi_v2/snd_sunxi_ahub.c b/sound/soc/sunxi_v2/snd_sunxi_ahub.c
+index f00c4f6..e041ceb 100644
+--- a/sound/soc/sunxi_v2/snd_sunxi_ahub.c
++++ b/sound/soc/sunxi_v2/snd_sunxi_ahub.c
+@@ -21,6 +21,7 @@
+ #include <linux/ioport.h>
+ #include <linux/regmap.h>
+ #include <linux/of_address.h>
++#include <sound/asoundef.h>
+ #include <sound/soc.h>
+ #include <sound/pcm_params.h>
+ #include <sound/dmaengine_pcm.h>
+@@ -31,6 +32,101 @@
+ #define HLOG           "AHUB"
+ #define DRV_NAME       "sunxi-snd-plat-ahub"
+ 
++/* HDMI subframe conversion from Jernej Skrabec's H616 AHUB driver. */
++#define SUN50I_AHUB_HDMI_PREAMBLE_B	0x8
++#define SUN50I_AHUB_HDMI_PAYLOAD_MASK	GENMASK(27, 12)
++#define SUN50I_AHUB_HDMI_PCUV_MASK	(IEC958_SUBFRAME_PARITY | \
++					 IEC958_SUBFRAME_CHANNEL_STATUS | \
++					 IEC958_SUBFRAME_USER_DATA | \
++					 IEC958_SUBFRAME_VALIDITY)
++
++static void sun50i_ahub_hdmi_convert(struct snd_pcm_runtime *runtime,
++				     snd_pcm_uframes_t offset,
++				     snd_pcm_uframes_t frames)
++{
++	__le32 *ptr = (__le32 *)(runtime->dma_area +
++				 frames_to_bytes(runtime, offset));
++	__le32 *end = ptr + frames * runtime->channels;
++
++	for (; ptr < end; ptr++) {
++		u32 sample = le32_to_cpu(*ptr);
++		u32 hdmi = (sample & SUN50I_AHUB_HDMI_PAYLOAD_MASK) >> 1;
++
++		/* Move P, C, U and V from bits 31:28 to bits 30:27. */
++		hdmi |= (sample & SUN50I_AHUB_HDMI_PCUV_MASK) >> 1;
++
++		/* ALSA's Z preamble marks the first frame of an IEC958 block. */
++		if ((sample & IEC958_SUBFRAME_PREAMBLE_MASK) ==
++		    SUN50I_AHUB_HDMI_PREAMBLE_B)
++			hdmi |= BIT(31);
++
++		*ptr = cpu_to_le32(hdmi);
++	}
++}
++
++/*
++ * Translate the subframes the application just handed over, in place. The
++ * conversion has to happen after the data has been written and before the
++ * hardware reads it, which is exactly the window this callback runs in.
++ */
++static int sun50i_ahub_pcm_ack(struct snd_soc_component *component,
++			       struct snd_pcm_substream *substream)
++{
++	struct sunxi_ahub_info *sdai = snd_soc_component_get_drvdata(component);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	snd_pcm_uframes_t appl, offset, frames;
++
++	if (runtime->format != SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE)
++		return 0;
++
++	appl = runtime->control->appl_ptr;
++	frames = appl - sdai->hdmi_appl;
++	if ((snd_pcm_sframes_t)frames < 0)
++		frames += runtime->boundary;
++
++	/* A rewind leaves nothing to translate. */
++	if (frames > runtime->buffer_size) {
++		sdai->hdmi_appl = appl;
++		return 0;
++	}
++
++	offset = sdai->hdmi_appl % runtime->buffer_size;
++	while (frames) {
++		snd_pcm_uframes_t chunk = min(frames,
++					      runtime->buffer_size - offset);
++
++		sun50i_ahub_hdmi_convert(runtime, offset, chunk);
++
++		offset = (offset + chunk) % runtime->buffer_size;
++		frames -= chunk;
++	}
++
++	sdai->hdmi_appl = appl;
++
++	return 0;
++}
++
++
++/* I2S1 feeds HDMI with one stereo pair per data line. */
++static void sunxi_ahub_hdmi_tx(struct sunxi_ahub_info *hub, unsigned int channels)
++{
++	struct regmap *map = hub->mem_info.regmap;
++	unsigned int tdm = hub->dts_info.tdm_num;
++	unsigned int lines = DIV_ROUND_UP(channels, 2);
++	unsigned int i;
++
++	hub->tx_mask = GENMASK(lines - 1, 0) << I2S_CTL_SDO0_EN;
++	for (i = 0; i < lines; i++) {
++		unsigned int count = min(channels - 2 * i, 2U);
++
++		regmap_write(map, SUNXI_AHUB_I2S_OUT_CHMAP0(tdm, i),
++			     ((2 * i + 1) << 4) | (2 * i));
++		regmap_update_bits(map, SUNXI_AHUB_I2S_OUT_SLOT(tdm, i),
++				   (0xf << I2S_OUT_SLOT_NUM) | 0xffff,
++				   ((count - 1) << I2S_OUT_SLOT_NUM) | GENMASK(count - 1, 0));
++	}
++}
++
+ static int sunxi_ahub_dai_startup(struct snd_pcm_substream *substream,
+                                  struct snd_soc_dai *dai)
+ {
+@@ -45,6 +141,15 @@ static int sunxi_ahub_dai_startup(struct snd_pcm_substream *substream,
+        tdm_num = ahub_info->dts_info.tdm_num;
+ 
+        if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		if (tdm_num == 1) {
++			substream->runtime->hw.info |= SNDRV_PCM_INFO_SYNC_APPLPTR |
++						       SNDRV_PCM_INFO_NO_REWINDS;
++		} else {
++			int ret = snd_pcm_hw_constraint_minmax(substream->runtime,
++					SNDRV_PCM_HW_PARAM_CHANNELS, 1, 2);
++			if (ret)
++				return ret;
++		}
+                snd_soc_dai_set_dma_data(dai, substream,
+                                         &ahub_info->playback_dma_param);
+        } else {
+@@ -577,6 +682,10 @@ static int sunxi_ahub_dai_hw_params(struct snd_pcm_substream *substream,
+                regmap_update_bits(regmap, SUNXI_AHUB_I2S_FMT0(tdm_num),
+                                   0x7 << I2S_FMT0_SR, 0x5 << I2S_FMT0_SR);
+                break;
++       case SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE:
++		if (tdm_num != 1 || substream->stream != SNDRV_PCM_STREAM_PLAYBACK)
++			return -EINVAL;
++		fallthrough;
+        case SNDRV_PCM_FORMAT_S32_LE:
+                if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+                        regmap_update_bits(regmap, SUNXI_AHUB_APBIF_TX_CTL(apb_num),
+@@ -609,6 +718,11 @@ static int sunxi_ahub_dai_hw_params(struct snd_pcm_substream *substream,
+                                   0xf << I2S_CHCFG_TX_CHANNUM,
+                                   (channels - 1) << I2S_CHCFG_TX_CHANNUM);
+ 
++		if (tdm_num == 1) {
++			sunxi_ahub_hdmi_tx(ahub_info, channels);
++			return 0;
++		}
++		ahub_info->tx_mask = BIT(I2S_CTL_SDO0_EN + tx_pin);
+                regmap_update_bits(regmap,
+                                   SUNXI_AHUB_I2S_OUT_SLOT(tdm_num, tx_pin),
+                                   0xf << I2S_OUT_SLOT_NUM,
+@@ -638,14 +752,13 @@ static void sunxi_ahub_dai_tx_route(struct sunxi_ahub_info *ahub_info,
+                                    bool enable)
+ {
+        struct regmap *regmap = NULL;
+-       unsigned int tdm_num, tx_pin;
++       unsigned int tdm_num;
+        unsigned int apb_num;
+ 
+        SND_LOG_DEBUG(HLOG, "%s\n", enable ? "on" : "off");
+ 
+        regmap = ahub_info->mem_info.regmap;
+        tdm_num = ahub_info->dts_info.tdm_num;
+-       tx_pin = ahub_info->dts_info.tx_pin;
+        apb_num = ahub_info->dts_info.apb_num;
+ 
+        if (enable)
+@@ -655,8 +768,8 @@ static void sunxi_ahub_dai_tx_route(struct sunxi_ahub_info *ahub_info,
+ 
+ tx_route_enable:
+        regmap_update_bits(regmap, SUNXI_AHUB_I2S_CTL(tdm_num),
+-                          0x1 << (I2S_CTL_SDO0_EN + tx_pin),
+-                          0x1 << (I2S_CTL_SDO0_EN + tx_pin));
++                          ahub_info->tx_mask,
++                          ahub_info->tx_mask);
+        regmap_update_bits(regmap, SUNXI_AHUB_I2S_CTL(tdm_num),
+                           0x1 << I2S_CTL_TXEN, 0x1 << I2S_CTL_TXEN);
+        regmap_update_bits(regmap, SUNXI_AHUB_I2S_CTL(tdm_num),
+@@ -675,8 +788,8 @@ tx_route_disable:
+        regmap_update_bits(regmap, SUNXI_AHUB_I2S_CTL(tdm_num),
+                           0x1 << I2S_CTL_TXEN, 0x0 << I2S_CTL_TXEN);
+        regmap_update_bits(regmap, SUNXI_AHUB_I2S_CTL(tdm_num),
+-                          0x1 << (I2S_CTL_SDO0_EN + tx_pin),
+-                          0x0 << (I2S_CTL_SDO0_EN + tx_pin));
++                          ahub_info->tx_mask,
++                          0);
+        /* stop apbif tx */
+        regmap_update_bits(regmap, SUNXI_AHUB_APBIF_TX_CTL(apb_num),
+                           0x1 << APBIF_TX_START, 0x0 << APBIF_TX_START);
+@@ -790,6 +903,7 @@ static int sunxi_ahub_dai_prepare(struct snd_pcm_substream *substream,
+        apb_num = ahub_info->dts_info.apb_num;
+ 
+        if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		ahub_info->hdmi_appl = 0;
+                /* clear txfifo */
+                regmap_update_bits(regmap, SUNXI_AHUB_APBIF_TXFIFO_CTL(apb_num),
+                                   0x1 << APBIF_TX_FTX, 0x1 << APBIF_TX_FTX);
+@@ -1011,12 +1125,13 @@ static struct snd_soc_dai_driver sunxi_ahub_dai = {
+        .playback = {
+                .stream_name    = "Playback",
+                .channels_min   = 1,
+-               .channels_max   = 2,
++               .channels_max   = 8,
+                .rates          = SNDRV_PCM_RATE_8000_192000
+                                | SNDRV_PCM_RATE_KNOT,
+                .formats        = SNDRV_PCM_FMTBIT_S16_LE
+                                | SNDRV_PCM_FMTBIT_S24_LE
+-                               | SNDRV_PCM_FMTBIT_S32_LE,
++                               | SNDRV_PCM_FMTBIT_S32_LE
++                               | SNDRV_PCM_FMTBIT_IEC958_SUBFRAME_LE,
+        },
+        .capture = {
+                .stream_name    = "Capture",
+@@ -1113,6 +1228,7 @@ static const struct snd_kcontrol_new sunxi_ahub_controls[] = {
+ static struct snd_soc_component_driver sunxi_ahub_component = {
+        .name           = DRV_NAME,
+        .probe          = sunxi_ahub_probe,
++	.ack            = sun50i_ahub_pcm_ack,
+        .suspend        = sunxi_ahub_suspend,
+        .resume         = sunxi_ahub_resume,
+        .controls       = sunxi_ahub_controls,
+@@ -1339,14 +1455,14 @@ static int sunxi_ahub_dev_probe(struct platform_device *pdev)
+        ret = snd_soc_sunxi_ahub_mem_get(mem_info);
+        if (ret) {
+                SND_LOG_ERR(HLOG, "remap get failed\n");
+-               ret = -EINVAL;
++               ret = -EPROBE_DEFER;
+                goto err_snd_soc_sunxi_ahub_mem_get;
+        }
+ 
+        ret = snd_soc_sunxi_ahub_clk_get(clk_info);
+        if (ret) {
+                SND_LOG_ERR(HLOG, "clk get failed\n");
+-               ret = -EINVAL;
++               ret = -EPROBE_DEFER;
+                goto err_snd_soc_sunxi_ahub_clk_get;
+        }
+ 
+diff --git a/sound/soc/sunxi_v2/snd_sunxi_ahub.h b/sound/soc/sunxi_v2/snd_sunxi_ahub.h
+index cd4be46..4dc23a7 100644
+--- a/sound/soc/sunxi_v2/snd_sunxi_ahub.h
++++ b/sound/soc/sunxi_v2/snd_sunxi_ahub.h
+@@ -42,6 +42,8 @@ struct sunxi_ahub_regulator_info {
+ };
+ 
+ struct sunxi_ahub_info {
++	snd_pcm_uframes_t hdmi_appl;
++	u32 tx_mask;
+        struct device *dev;
+ 
+        struct sunxi_ahub_mem_info mem_info;
