@@ -1,0 +1,78 @@
+diff --git a/libavcodec/v4l2_request_vc1.c b/libavcodec/v4l2_request_vc1.c
+--- a/libavcodec/v4l2_request_vc1.c
++++ b/libavcodec/v4l2_request_vc1.c
+@@ -556,13 +556,23 @@
+     if (controls->skipped)
+         return 0;
+
+-    /* Current bit buffer is beyond any marker for VC-1, so skip it */
+-    if (avctx->codec_id == AV_CODEC_ID_VC1 && size >= 4 &&
+-        IS_MARKER(AV_RB32(buffer))) {
+-        buffer += 4;
+-        size -= 4;
+-    }
+-
++    if (!controls->pic.output->bytesused) {
++        int offset = get_bits_count(&v->gb);
++
++        /* The offset is relative to the first payload, after its marker. */
++        if (avctx->codec_id == AV_CODEC_ID_VC1 && size >= 4 &&
++            IS_MARKER(AV_RB32(buffer))) {
++            buffer += 4;
++            size -= 4;
++        }
++        if (offset < 0 || offset >= (uint64_t)size * 8)
++            return AVERROR_INVALIDDATA;
++        controls->slice_params.data_bit_offset = offset;
++    }
++
++    /* Keep the start codes that delimit subsequent slices in the same buffer. */
++    if (!size)
++        return AVERROR_INVALIDDATA;
+     return ff_v4l2_request_append_output(avctx, &controls->pic, buffer, size);
+ }
+
+@@ -588,8 +598,10 @@
+         },
+     };
+
++    if (!controls->pic.output->bytesused ||
++        controls->pic.output->bytesused > UINT32_MAX / 8)
++        return AVERROR_INVALIDDATA;
+     controls->slice_params.bit_size = controls->pic.output->bytesused * 8;
+-    controls->slice_params.data_bit_offset = get_bits_count(&v->gb);
+
+     return ff_v4l2_request_decode_frame(avctx, &controls->pic,
+                                         control, FF_ARRAY_ELEMS(control));
+diff --git a/libavcodec/vaapi_vc1.c b/libavcodec/vaapi_vc1.c
+--- a/libavcodec/vaapi_vc1.c
++++ b/libavcodec/vaapi_vc1.c
+@@ -474,10 +474,12 @@
+     VAAPIDecodePicture *pic = s->cur_pic.ptr->hwaccel_picture_private;
+     VASliceParameterBufferVC1 slice_param;
+     int mb_height;
++    int offset = get_bits_count(&v->gb);
+     int err;
+
+     /* Current bit buffer is beyond any marker for VC-1, so skip it */
+-    if (avctx->codec_id == AV_CODEC_ID_VC1 && IS_MARKER(AV_RB32(buffer))) {
++    if (avctx->codec_id == AV_CODEC_ID_VC1 && size >= 4 &&
++        IS_MARKER(AV_RB32(buffer))) {
+         buffer += 4;
+         size -= 4;
+     }
+@@ -487,10 +489,13 @@
+     else
+         mb_height = avctx->coded_height + 15 >> 4;
+
++    if (!size || offset < 0 || offset > (uint64_t)size * 8)
++        return AVERROR_INVALIDDATA;
++
+     slice_param = (VASliceParameterBufferVC1) {
+         .slice_data_size         = size,
+         .slice_data_offset       = 0,
+         .slice_data_flag         = VA_SLICE_DATA_FLAG_ALL,
+-        .macroblock_offset       = get_bits_count(&v->gb),
++        .macroblock_offset       = offset,
+         .slice_vertical_position = s->mb_y % mb_height,
+     };

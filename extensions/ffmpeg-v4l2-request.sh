@@ -1,3 +1,4 @@
+# Build the local FFmpeg package on Debian trixie arm64.
 # @description Installs the prebuilt Kwiboo FFmpeg 8.1 v4l2-request build (cedrus hardware
 # decode + libx264 encode) into the image for boards that enable this extension via
 # ENABLE_EXTENSIONS. Follow-up to #10902/#10915: the ~40 MB pack is a GitHub Release asset on
@@ -90,6 +91,11 @@ function ffmpeg_v4l2_request_needs_libx264_compat() {
 # builds install them together. Where libx264-164 is missing, the 164 soname
 # comes from the Debian compat package installed by the hook below.
 function extension_prepare_config__ffmpeg_v4l2_request() {
+	declare -g FFMPEG_V4L2_REQUEST_ENABLED=no
+	if [[ "${ARCH}" == arm64 && "${RELEASE}" == trixie && "${SKIP_FFMPEG_V4L2:-no}" != yes ]]; then
+		FFMPEG_V4L2_REQUEST_ENABLED=yes
+		return 0
+	fi
 	if [[ "${SKIP_FFMPEG_V4L2:-}" == "yes" ]]; then
 		display_alert "${EXTENSION}" "SKIP_FFMPEG_V4L2=yes — not adding ffmpeg runtime packages" "info"
 		return 0
@@ -170,7 +176,35 @@ function ffmpeg_v4l2_request_install_libx264_compat() {
 # Install phase (same stage as post_family_tweaks board hooks): configuration-class
 # conditions warn and skip; download, integrity and install failures abort the build
 # (exit_with_error) after rolling back any partial install — see the header.
+function add_host_dependencies__ffmpeg_v4l2_request() {
+	if [[ "${FFMPEG_V4L2_REQUEST_ENABLED:-no}" == yes || "${WHAT:-}" == ffmpeg-v4l2-request ]]; then
+		EXTRA_BUILD_DEPS+=("build-tools::mmdebstrap" "build-tools::debian-archive-keyring")
+	fi
+}
+
+function ffmpeg_v4l2_request_install_artifact() {
+	install_artifact_deb_chroot "ffmpeg-v4l2-request"
+	chroot_sdcard /opt/ffmpeg-v4l2-request/bin/ffmpeg -version
+	mkdir -p "${SDCARD}/usr/local/bin"
+	declare name target
+	for name in ffmpeg ffprobe; do
+		target="${SDCARD}/usr/local/bin/${name}"
+		if [[ -e "${target}" || -L "${target}" ]]; then
+			if [[ "$(readlink "${target}" || true)" != "/opt/ffmpeg-v4l2-request/bin/${name}" &&
+			"$(readlink "${target}" || true)" != "/opt/ffmpeg-v4l2/bin/${name}" ]]; then
+				display_alert "Preserving existing ${name}" "${target}" "warn"
+				continue
+			fi
+		fi
+		ln -sfn "/opt/ffmpeg-v4l2-request/bin/${name}" "${target}"
+	done
+}
+
 function post_family_tweaks__ffmpeg_v4l2_request() {
+	if [[ "${FFMPEG_V4L2_REQUEST_ENABLED:-no}" == yes ]]; then
+		ffmpeg_v4l2_request_install_artifact
+		return
+	fi
 	if [[ "${SKIP_FFMPEG_V4L2:-}" == "yes" ]]; then
 		display_alert "${EXTENSION}" "SKIP_FFMPEG_V4L2=yes — skipping prebuilt FFmpeg install" "info"
 		return 0

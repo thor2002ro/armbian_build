@@ -1,0 +1,18 @@
+Subject: [PATCH] Local: avutil: retry VAAPI DRM exports with composed layers
+
+--- a/libavutil/hwcontext_vaapi.c
++++ b/libavutil/hwcontext_vaapi.c
+@@ -1388,6 +1388,13 @@
+     vas = vaExportSurfaceHandle(hwctx->display, surface_id,
+                                 VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+                                 export_flags, &va_desc);
++    if (vas == VA_STATUS_ERROR_UNIMPLEMENTED) {
++        export_flags = (export_flags & ~VA_EXPORT_SURFACE_SEPARATE_LAYERS) |
++                       VA_EXPORT_SURFACE_COMPOSED_LAYERS;
++        vas = vaExportSurfaceHandle(hwctx->display, surface_id,
++                                    VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
++                                    export_flags, &va_desc);
++    }
+     if (vas != VA_STATUS_SUCCESS) {
+         if (vas == VA_STATUS_ERROR_UNIMPLEMENTED)
+             return AVERROR(ENOSYS);

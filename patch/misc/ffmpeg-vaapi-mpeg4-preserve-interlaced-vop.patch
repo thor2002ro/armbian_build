@@ -1,0 +1,14 @@
+diff --git a/libavcodec/vaapi_mpeg4.c b/libavcodec/vaapi_mpeg4.c
+--- a/libavcodec/vaapi_mpeg4.c
++++ b/libavcodec/vaapi_mpeg4.c
+@@ -176,8 +176,8 @@
+     unsigned int macroblock_offset = get_bits_count(&h->gb);
+     int err;
+
+-    if (avctx->codec_id == AV_CODEC_ID_H263 || avctx->codec_id == AV_CODEC_ID_H263P) {
+-        // Keep PLUSPTYPE so the VA driver can recover the annex modes.
++    if (avctx->codec_id != AV_CODEC_ID_MPEG4 || !h->c.progressive_sequence) {
++        // Preserve H.263 annex options and interlaced MPEG-4 VOP timing.
+         buffer = h->gb.buffer;
+         size = get_bits_bytesize(&h->gb, 0);
+     } else {

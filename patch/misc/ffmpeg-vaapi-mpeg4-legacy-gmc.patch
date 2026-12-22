@@ -1,0 +1,15 @@
+diff --git a/libavcodec/vaapi_mpeg4.c b/libavcodec/vaapi_mpeg4.c
+--- a/libavcodec/vaapi_mpeg4.c
++++ b/libavcodec/vaapi_mpeg4.c
+@@ -62,6 +62,11 @@
+                h->h263_long_vectors || h->umvplus || s->obmc || s->h263_aic ||
+                h->modified_quant || h->loop_filter || h->alt_inter_vlc ||
+                h->h263_slice_structured || h->data_partitioning))
++        return AVERROR(ENOSYS);
++
++    // VA-API has no way to signal the legacy DivX sprite trajectory units.
++    if (m && s->pict_type == AV_PICTURE_TYPE_S && m->num_sprite_warping_points &&
++        m->divx_version == 500 && m->divx_build == 413)
+         return AVERROR(ENOSYS);
+
+     pic->output_surface = ff_vaapi_get_surface_id(s->cur_pic.ptr->f);

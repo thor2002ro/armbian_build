@@ -1,0 +1,30 @@
+diff --git a/libavcodec/mpeg12dec.c b/libavcodec/mpeg12dec.c
+--- a/libavcodec/mpeg12dec.c
++++ b/libavcodec/mpeg12dec.c
+@@ -1384,7 +1384,7 @@
+     if (ret < 0)
+         return ret;
+
+-    if (s->c.codec_id != AV_CODEC_ID_MPEG1VIDEO && s->c.mb_height > 2800/16)
++    if (s->c.codec_id != AV_CODEC_ID_MPEG1VIDEO && s->c.height > 2800)
+         skip_bits(&s->gb, 3);
+
+     s->c.interlaced_dct = 0;
+@@ -1686,7 +1686,7 @@
+         if (start_code < SLICE_MIN_START_CODE || start_code > SLICE_MAX_START_CODE)
+             return AVERROR_INVALIDDATA;
+         mb_y       = start_code - SLICE_MIN_START_CODE;
+-        if (s->c.codec_id != AV_CODEC_ID_MPEG1VIDEO && s->c.mb_height > 2800/16)
++        if (s->c.codec_id != AV_CODEC_ID_MPEG1VIDEO && s->c.height > 2800)
+             mb_y += (*buf&0xE0)<<2;
+         mb_y <<= field_pic;
+         if (s->c.picture_structure == PICT_BOTTOM_FIELD)
+@@ -2434,7 +2434,7 @@
+                 const int field_pic = s2->picture_structure != PICT_FRAME;
+                 int mb_y = start_code - SLICE_MIN_START_CODE;
+                 last_code = SLICE_MIN_START_CODE;
+-                if (s2->codec_id != AV_CODEC_ID_MPEG1VIDEO && s2->mb_height > 2800/16)
++                if (s2->codec_id != AV_CODEC_ID_MPEG1VIDEO && s2->height > 2800)
+                     mb_y += (*buf_ptr&0xE0)<<2;
+
+                 mb_y <<= field_pic;

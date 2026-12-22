@@ -1,0 +1,55 @@
+diff --git a/libavcodec/vaapi_vc1.c b/libavcodec/vaapi_vc1.c
+--- a/libavcodec/vaapi_vc1.c
++++ b/libavcodec/vaapi_vc1.c
+@@ -259,6 +259,9 @@
+     const VC1Context *v = avctx->priv_data;
+     const MpegEncContext *s = &v->s;
+     VAAPIDecodePicture *pic = s->cur_pic.ptr->hwaccel_picture_private;
++    const VAAPIDecodeContext *ctx = avctx->internal->hwaccel_priv_data;
++    const char *vendor = vaQueryVendorString(ctx->hwctx->display);
++    int request_driver = vendor && !strcmp(vendor, "v4l2-request");
+     VAPictureParameterBufferVC1 pic_param;
+     int err;
+
+@@ -305,7 +308,9 @@
+         .post_processing                   = v->postproc,
+         .picture_resolution_index          = v->respic,
+         .picture_fields.bits = {
+-            .picture_type                  = (v->fcm == ILACE_FIELD ? vc1_get_FPTYPE(v) : vc1_get_PTYPE(v)),
++            .picture_type                  = v->fcm == ILACE_FIELD ?
++                                              (request_driver ? v->fptype : vc1_get_FPTYPE(v)) :
++                                              vc1_get_PTYPE(v),
+             .frame_coding_mode             = v->fcm,
+             .top_field_first               = v->tff,
+             .is_first_field                = !v->second_field,
+@@ -395,12 +400,11 @@
+         goto fail;
+
+     if (pic_param.bitplane_present.value & 0x7f) {
+-        const VAAPIDecodeContext *ctx = avctx->internal->hwaccel_priv_data;
+-        const char *vendor = vaQueryVendorString(ctx->hwctx->display);
+         uint8_t *bitplane;
+         const uint8_t *ff_bp[3];
+         int x, y, n;
+-        size_t size = (s->mb_width * s->mb_height + 1) / 2;
++        int rows = request_driver && v->fcm == ILACE_FIELD ? s->mb_height / 2 : s->mb_height;
++        size_t size = ((size_t)s->mb_width * rows + 1) / 2;
+
+         bitplane = av_mallocz(size);
+         if (!bitplane) {
+@@ -435,13 +439,13 @@
+         }
+
+         n = 0;
+-        for (y = 0; y < s->mb_height; y++)
++        for (y = 0; y < rows; y++)
+             for (x = 0; x < s->mb_width; x++, n++)
+                 vc1_pack_bitplanes(bitplane, n, ff_bp, x, y, s->mb_stride);
+         if (n & 1) /* move last nibble to the high order */
+             bitplane[n/2] <<= 4;
+
+         /* The v4l2-request driver follows libva's low-nibble-first order. */
+-        if (vendor && !strcmp(vendor, "v4l2-request"))
++        if (request_driver)
+             for (size_t i = 0; i < size; i++)
+                 bitplane[i] = (bitplane[i] >> 4) | (bitplane[i] << 4);

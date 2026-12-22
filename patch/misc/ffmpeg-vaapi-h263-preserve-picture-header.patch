@@ -1,0 +1,38 @@
+diff --git a/libavcodec/vaapi_mpeg4.c b/libavcodec/vaapi_mpeg4.c
+--- a/libavcodec/vaapi_mpeg4.c
++++ b/libavcodec/vaapi_mpeg4.c
+@@ -59,8 +59,8 @@
+     int i, err;
+
+     if (!m && (s->pict_type > AV_PICTURE_TYPE_P || h->pb_frame ||
+-               h->h263_long_vectors || h->umvplus || s->obmc || s->h263_aic ||
+-               h->modified_quant || h->loop_filter || h->alt_inter_vlc ||
++               h->h263_long_vectors || h->umvplus || s->obmc ||
++               h->loop_filter || h->alt_inter_vlc ||
+                h->h263_slice_structured || h->data_partitioning))
+         return AVERROR(ENOSYS);
+
+@@ -173,13 +173,22 @@
+     H263DecContext *const h = avctx->priv_data;
+     VAAPIDecodePicture *pic = h->c.cur_pic.ptr->hwaccel_picture_private;
+     VASliceParameterBufferMPEG4 slice_param;
++    unsigned int macroblock_offset = get_bits_count(&h->gb);
+     int err;
++
++    if (avctx->codec_id == AV_CODEC_ID_H263 || avctx->codec_id == AV_CODEC_ID_H263P) {
++        // Keep PLUSPTYPE so the VA driver can recover the annex modes.
++        buffer = h->gb.buffer;
++        size = get_bits_bytesize(&h->gb, 0);
++    } else {
++        macroblock_offset %= 8;
++    }
+
+     slice_param = (VASliceParameterBufferMPEG4) {
+         .slice_data_size   = size,
+         .slice_data_offset = 0,
+         .slice_data_flag   = VA_SLICE_DATA_FLAG_ALL,
+-        .macroblock_offset = get_bits_count(&h->gb) % 8,
++        .macroblock_offset = macroblock_offset,
+         .macroblock_number = 0,
+         .quant_scale       = h->c.qscale,
+     };

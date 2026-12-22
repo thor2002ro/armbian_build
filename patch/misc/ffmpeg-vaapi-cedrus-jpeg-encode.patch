@@ -1,0 +1,50 @@
+diff --git a/libavcodec/vaapi_encode_mjpeg.c b/libavcodec/vaapi_encode_mjpeg.c
+--- a/libavcodec/vaapi_encode_mjpeg.c
++++ b/libavcodec/vaapi_encode_mjpeg.c
+@@ -67,6 +67,7 @@
+
+     // Derived settings.
+     int quality;
++    int request_driver;
+     uint8_t jfif_data[14];
+
+     // Writer structures.
+@@ -154,6 +155,9 @@
+     VAAPIEncodeMJPEGContext *priv = avctx->priv_data;
+     int t, i, k;
+
++    if (priv->request_driver)
++        return AVERROR_EOF;
++
+     if (index == 0) {
+         // Write quantisation tables.
+         JPEGRawFrameHeader                     *fh = &priv->frame_header;
+@@ -389,7 +393,7 @@
+             .profile      = 0,
+             .progressive  = 0,
+             .huffman      = 1,
+-            .interleaved  = 0,
++            .interleaved  = priv->request_driver,
+             .differential = 0,
+         },
+
+@@ -400,7 +404,7 @@
+         // The driver modifies the provided quantisation tables according
+         // to this quality value; the middle value of 50 makes that the
+         // identity so that they are used unchanged.
+-        .quality = 50,
++        .quality = priv->request_driver ? priv->quality : 50,
+     };
+
+     for (i = 0; i < fh->Nf; i++) {
+@@ -456,6 +460,10 @@
+     VAAPIEncodeMJPEGContext *priv = avctx->priv_data;
+     int err;
+
++    const char *vendor = vaQueryVendorString(ctx->hwctx->display);
++
++    // Cedrus writes its own JPEG headers and uses the V4L2 quality control.
++    priv->request_driver = vendor && !strcmp(vendor, "v4l2-request");
+     priv->quality = ctx->rc_quality;
+     if (priv->quality < 1 || priv->quality > 100) {
+         av_log(avctx, AV_LOG_ERROR, "Invalid quality value %d "

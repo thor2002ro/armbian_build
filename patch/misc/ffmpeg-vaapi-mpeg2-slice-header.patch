@@ -1,0 +1,31 @@
+diff --git a/libavcodec/vaapi_mpeg2.c b/libavcodec/vaapi_mpeg2.c
+--- a/libavcodec/vaapi_mpeg2.c
++++ b/libavcodec/vaapi_mpeg2.c
+@@ -140,18 +140,26 @@
+     GetBitContext gb;
+     uint32_t quantiser_scale_code, intra_slice_flag, macroblock_offset;
+     int err;
++    int vertical_extension = s->height > 2800 ? 3 : 0;
+
+     /* Determine macroblock_offset */
+-    init_get_bits(&gb, buffer, 8 * size);
++    if (init_get_bits8(&gb, buffer, size) < 0 ||
++        get_bits_left(&gb) < 38 + vertical_extension)
++        return AVERROR_INVALIDDATA;
+     if (get_bits_long(&gb, 32) >> 8 != 1) /* start code */
+         return AVERROR_INVALIDDATA;
++    skip_bits(&gb, vertical_extension);
+     quantiser_scale_code = get_bits(&gb, 5);
+     intra_slice_flag = get_bits1(&gb);
+     if (intra_slice_flag) {
++        if (get_bits_left(&gb) < 9)
++            return AVERROR_INVALIDDATA;
+         skip_bits(&gb, 8);
+         if (skip_1stop_8data_bits(&gb) < 0)
+             return AVERROR_INVALIDDATA;
+     }
++    if (get_bits_left(&gb) <= 0)
++        return AVERROR_INVALIDDATA;
+     macroblock_offset = get_bits_count(&gb);
+
+     slice_param = (VASliceParameterBufferMPEG2) {
