@@ -1,0 +1,189 @@
+From: thor2002ro <thor2002ro@gmail.com>
+Subject: [PATCH] Local: arm64: dts: sun50i: describe display writeback and video engines
+
+---
+diff --git a/arch/arm64/boot/dts/allwinner/sun50i-h616.dtsi b/arch/arm64/boot/dts/allwinner/sun50i-h616.dtsi
+index 08c2199..f3dfaae 100644
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h616.dtsi
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h616.dtsi
+@@ -4,6 +4,7 @@
+ //   Copyright (C) 2017 Icenowy Zheng <icenowy@aosc.io>
+ 
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
++#include <dt-bindings/media/allwinner-cedrus.h>
+ #include <dt-bindings/clock/sun50i-h616-ccu.h>
+ #include <dt-bindings/clock/sun50i-h6-r-ccu.h>
+ #include <dt-bindings/clock/sun6i-rtc.h>
+@@ -144,6 +145,30 @@
+ 		};
+ 	};
+ 
++	ve_opp_table: opp-table-ve {
++		compatible = "operating-points-v2";
++
++		opp-564000000 {
++			opp-hz = /bits/ 64 <564000000>;
++		};
++
++		opp-576000000 {
++			opp-hz = /bits/ 64 <576000000>;
++		};
++
++		opp-624000000 {
++			opp-hz = /bits/ 64 <624000000>;
++		};
++
++		opp-648000000 {
++			opp-hz = /bits/ 64 <648000000>;
++		};
++
++		opp-696000000 {
++			opp-hz = /bits/ 64 <696000000>;
++		};
++	};
++
+ 	osc24M: osc24M-clk {
+ 		#clock-cells = <0>;
+ 		compatible = "fixed-clock";
+@@ -203,6 +228,39 @@
+ 				#reset-cells = <1>;
+ 			};
+ 
++			writeback: writeback@11000 {
++				compatible = "allwinner,sun50i-h616-de33-wb";
++				reg = <0x11000 0x1000>, <0x8200 0x20>;
++				reg-names = "writeback", "rcq";
++				clocks = <&display_clocks CLK_BUS_MIXER0>,
++					 <&display_clocks CLK_WB>;
++				clock-names = "bus", "mod";
++				resets = <&display_clocks RST_WB>;
++				interrupts = <GIC_SPI 88 IRQ_TYPE_LEVEL_HIGH>;
++				allwinner,top = <&display_clocks>;
++
++				ports {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					writeback_in: port@0 {
++						#address-cells = <1>;
++						#size-cells = <0>;
++						reg = <0>;
++
++						writeback_in_mixer0: endpoint@0 {
++							reg = <0>;
++							remote-endpoint = <&mixer0_out_writeback>;
++						};
++
++						writeback_in_mixer1: endpoint@1 {
++							reg = <1>;
++							remote-endpoint = <&mixer1_out_writeback>;
++						};
++					};
++				};
++			};
++
+ 			planes: planes@100000 {
+ 				compatible = "allwinner,sun50i-h616-de33-planes";
+ 				reg = <0x100000 0x180000>;
+@@ -226,11 +284,19 @@
+ 					#size-cells = <0>;
+ 
+ 					mixer0_out: port@1 {
++						#address-cells = <1>;
++						#size-cells = <0>;
+ 						reg = <1>;
+ 
+-						mixer0_out_tcon_top_mixer0: endpoint {
++						mixer0_out_tcon_top_mixer0: endpoint@0 {
++							reg = <0>;
+ 							remote-endpoint = <&tcon_top_mixer0_in_mixer0>;
+ 						};
++
++						mixer0_out_writeback: endpoint@1 {
++							reg = <1>;
++							remote-endpoint = <&writeback_in_mixer0>;
++						};
+ 					};
+ 				};
+ 			};
+@@ -251,11 +317,19 @@
+ 					#size-cells = <0>;
+ 
+ 					mixer1_out: port@1 {
++						#address-cells = <1>;
++						#size-cells = <0>;
+ 						reg = <1>;
+ 
+-						mixer1_out_tcon_top_mixer1: endpoint {
++						mixer1_out_tcon_top_mixer1: endpoint@0 {
++							reg = <0>;
+ 							remote-endpoint = <&tcon_top_mixer1_in_mixer1>;
+ 						};
++
++						mixer1_out_writeback: endpoint@1 {
++							reg = <1>;
++							remote-endpoint = <&writeback_in_mixer1>;
++						};
+ 					};
+ 				};
+ 			};
+@@ -308,6 +382,59 @@
+ 			interrupts = <GIC_SPI 93 IRQ_TYPE_LEVEL_HIGH>;
+ 			iommus = <&iommu 3>, <&iommu 2>;
+ 			allwinner,sram = <&ve_sram 1>, <&sram_c 1>;
++			operating-points-v2 = <&ve_opp_table>;
++			/* SID, codec mask, and rate in Hz. */
++			allwinner,ve-clock-rate-map =
++				<0x0003 (CEDRUS_CODEC_DEC_ALL &
++					  ~(CEDRUS_CODEC_DEC_VP9 |
++					    CEDRUS_CODEC_DEC_H265 |
++					    CEDRUS_CODEC_DEC_AVS2)) 576000000>,
++				<0x0003 (CEDRUS_CODEC_DEC_VP9 |
++					  CEDRUS_CODEC_DEC_H265 |
++					  CEDRUS_CODEC_DEC_AVS2) 624000000>,
++				<0x0004 (CEDRUS_CODEC_DEC_ALL &
++					  ~(CEDRUS_CODEC_DEC_VP9 |
++					    CEDRUS_CODEC_DEC_H265 |
++					    CEDRUS_CODEC_DEC_AVS2)) 576000000>,
++				<0x0004 (CEDRUS_CODEC_DEC_VP9 |
++					  CEDRUS_CODEC_DEC_H265 |
++					  CEDRUS_CODEC_DEC_AVS2) 624000000>,
++				<0x0008 (CEDRUS_CODEC_DEC_ALL &
++					  ~(CEDRUS_CODEC_DEC_VP9 |
++					    CEDRUS_CODEC_DEC_H265 |
++					    CEDRUS_CODEC_DEC_AVS2)) 576000000>,
++				<0x0008 (CEDRUS_CODEC_DEC_VP9 |
++					  CEDRUS_CODEC_DEC_H265 |
++					  CEDRUS_CODEC_DEC_AVS2) 624000000>,
++				<0x5000 CEDRUS_CODEC_DEC_ALL 624000000>,
++				<0x5400 CEDRUS_CODEC_DEC_ALL 624000000>,
++				<0x6c00 CEDRUS_CODEC_DEC_ALL 624000000>,
++				<0x2000 CEDRUS_CODEC_DEC_ALL 648000000>,
++				<0x2100 CEDRUS_CODEC_DEC_ALL 648000000>,
++				<0x5c00 CEDRUS_CODEC_DEC_H265 564000000>,
++				<0x5c00 (CEDRUS_CODEC_DEC_ALL &
++					  ~CEDRUS_CODEC_DEC_H265) 624000000>,
++				<0x7c00 CEDRUS_CODEC_DEC_ALL 624000000>,
++				<0x2c00 CEDRUS_CODEC_DEC_ALL 624000000>,
++				<0x7400 CEDRUS_CODEC_DEC_ALL 624000000>,
++				<0x2400 CEDRUS_CODEC_DEC_ALL 624000000>,
++				<0x0003 CEDRUS_CODEC_ENC_ALL 576000000>,
++				<0x0004 CEDRUS_CODEC_ENC_ALL 576000000>,
++				<0x0008 CEDRUS_CODEC_ENC_ALL 576000000>,
++				<0x5000 CEDRUS_CODEC_ENC_ALL 624000000>,
++				<0x5400 CEDRUS_CODEC_ENC_ALL 624000000>,
++				<0x6c00 CEDRUS_CODEC_ENC_ALL 624000000>,
++				<0x2000 CEDRUS_CODEC_ENC_ALL 648000000>,
++				<0x2100 CEDRUS_CODEC_ENC_ALL 648000000>,
++				<0x5c00 CEDRUS_CODEC_ENC_ALL 624000000>,
++				<0x7c00 CEDRUS_CODEC_ENC_ALL 624000000>,
++				<0x2c00 CEDRUS_CODEC_ENC_ALL 624000000>,
++				<0x7400 CEDRUS_CODEC_ENC_ALL 624000000>,
++				<0x2400 CEDRUS_CODEC_ENC_ALL 624000000>;
++			/* Select DDR field 2; preserve each codec's reconstruction mode. */
++			allwinner,ve-ddr-mode = <2>;
++			nvmem-cells = <&cpu_speed_grade>;
++			nvmem-cell-names = "soc-id";
+ 		};
+ 
+ 		syscon: syscon@3000000 {
